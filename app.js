@@ -2,7 +2,7 @@
   'use strict';
 
   // ===================== constants =====================
-  const APP_VERSION = '2.3.1';
+  const APP_VERSION = '2.3.2';
   const LS = 'yaja2:';
   const CFG = window.YAJA_CONFIG || {};
   const zero = () => ({ awayMs: 0, drowsyCount: 0 });
@@ -142,7 +142,7 @@
       subjects: DEFAULT_SUBJECTS.map((name, i) => ({ id: 's' + i, name, slot: i })),
       distractors: DEFAULT_DISTRACTORS.slice(),
       dailyGoalMin: 240,
-      prefs: { phase: 'normal', away: 'record', keepAwake: true, chime: true, camSens: 'normal', camPreview: true, camAlarm: true, camVibrate: true, camAuto: true, camAutoSet: false, mentorConsent: false },
+      prefs: { phase: 'normal', away: 'record', keepAwake: true, chime: true, camSens: 'normal', camPreview: true, camAlarm: true, camVibrate: true, camAuto: true, camAutoSet: false, camDebug: false, mentorConsent: false },
       mentorNotes: [],
     };
   }
@@ -1341,6 +1341,7 @@
         <label class="toggle-row"><div><b>미리보기 보이기</b></div><input type="checkbox" data-pref="cam-preview" ${p.camPreview ? 'checked' : ''}></label>
         <label class="toggle-row"><div><b>졸음 알람 소리</b></div><input type="checkbox" data-pref="cam-alarm" ${p.camAlarm ? 'checked' : ''}></label>
         <label class="toggle-row"><div><b>진동</b><p class="muted small-text">안드로이드 휴대폰에서만 돼요.</p></div><input type="checkbox" data-pref="cam-vibrate" ${p.camVibrate ? 'checked' : ''}></label>
+        <label class="toggle-row"><div><b>점검용 숫자 보이기</b><p class="muted small-text">타이머 화면에 얼굴 인식 여부, 눈 감김·아래 보기 점수, 고개 각도를 실시간으로 보여 줘요. 알람이 잘못 울릴 때 원인을 찾는 용도예요.</p></div><input type="checkbox" data-pref="cam-debug" ${p.camDebug ? 'checked' : ''}></label>
       </section>
       <section class="card" aria-labelledby="adH"><h2 id="adH" style="font-size:16px">아두이노 깨우기 장치</h2>
         ${Arduino.supported() ? `<p class="muted small-text">PC의 Chrome이나 Edge에서 USB로 연결해요. 졸음이 감지되면 진동 모터와 부저로 깨워 줘요.</p>
@@ -1700,6 +1701,12 @@
       if (tot.awayMs >= 60000 || tot.drowsyCount) text += ` · 자리 비움 ${fmtHM(tot.awayMs)} · 졸음 ${tot.drowsyCount}회`;
     } else text = Cam.supported() ? '켜면 졸음과 자리 비움을 알려 줘요. 영상은 저장하지 않아요.' : '';
     const s = $('#camStatus'); s.textContent = text; s.classList.toggle('warn', warn);
+    const dbg = $('#camDebug'); const pk = st === 'on' && prefs().camDebug ? Cam.peek() : null; const fr = pk && pk.frame;
+    dbg.hidden = !pk;
+    if (pk) {
+      const n2 = (v) => (v == null ? '–' : v.toFixed(2));
+      dbg.textContent = fr ? `얼굴 인식 ${fr.face ? '○' : '×'}${!fr.face && pk.faceSeenMsAgo != null ? ` (${Math.round(pk.faceSeenMsAgo / 1000)}초째)` : ''} · 눈 감김 ${n2(fr.blink)} · 아래 보기 ${n2(fr.lookDown)} · 고개 ${fr.pitchDeg == null ? '–' : Math.round(fr.pitchDeg) + '°'}${pk.headDown ? ' · 엎드림 의심' : ''}` : '얼굴 인식 준비 중';
+    }
     $('#camBadge').textContent = st !== 'on' ? '' : Cam.isPaused() ? '쉬는 중' : camStatus === 'away' || camStatus === 'headdown' ? '자리 비움' : camStatus === 'closed' ? '눈 감김' : camStatus === 'noface' ? '확인 중' : '● 인식';
   }
   setInterval(() => { if (state && state.running && Cam.state === 'on' && !Cam.isPaused()) addCam(Cam.flush()); }, 30000);
@@ -1754,7 +1761,7 @@
     if (prefs().away === 'off') away.textContent = '';
     else if (r.awayCount) away.textContent = `앱을 벗어난 시간 ${fmtDur(r.awayMs)} (${r.awayCount}회)`;
     else away.textContent = '공부 중 앱을 벗어나면 그 시간이 따로 기록돼요';
-    if (Cam.state === 'on' && Math.floor(now / 500) % 4 === 0) renderCam();
+    if (Cam.state === 'on' && (prefs().camDebug || Math.floor(now / 500) % 4 === 0)) renderCam();
     if (route.page === 'home' && !$('#app').hidden) {
       const N = homeNumbers();
       const a = $('#stToday'); if (a) a.textContent = fmtClock(N.today);
@@ -2273,6 +2280,7 @@
     else if (k === 'cam-preview') { p.camPreview = el.checked; renderCam(); }
     else if (k === 'cam-alarm') p.camAlarm = el.checked;
     else if (k === 'cam-vibrate') p.camVibrate = el.checked;
+    else if (k === 'cam-debug') { p.camDebug = el.checked; renderCam(); }
     else if (k === 'subj-name') {
       const s = findSubj(state, el.dataset.id); const v = el.value.trim().slice(0, 10);
       if (!s) return; if (!v || state.meta.subjects.some((x) => x !== s && x.name === v)) { el.value = s.name; toast(v ? '같은 이름의 과목이 있어요' : '과목 이름을 적어 주세요'); return; }

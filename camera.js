@@ -23,6 +23,8 @@
   const HEADDOWN_MS = 15000;       // 고개를 숙이거나 눈이 감기다가 얼굴이 사라져 15초가 지나면 엎드림으로 추정
   const HEADDOWN_BLINK = 0.35;
   const ALARM_COOLDOWN_MS = 60000; // 알람은 1분에 한 번까지
+  const LOOKDOWN_MIN = 0.4;        // 시선이 이만큼 아래를 향하면(책·공책 보기) 눈꺼풀이 내려와도
+  const LOOKDOWN_EXTRA = 0.25;     // 눈 감김 기준을 이만큼 올려서 판정 (최대 0.9)
 
   // ---------- 판정 로직 (카메라 없이도 시험할 수 있는 순수 함수) ----------
   // frame: { face: boolean, blink: 0~1 | null, pitchDeg: number | null }, t: ms
@@ -32,6 +34,7 @@
     let away = false; let awayStartT = null; let headDown = false;
     let closedMs = 0; let lastAlarmT = -Infinity;
     let acc = { awayMs: 0, drowsyCount: 0 };
+    let lastFrame = null;
 
     function alarm(t, reason, events) {
       if (t - lastAlarmT < ALARM_COOLDOWN_MS) return;
@@ -40,11 +43,12 @@
     function update(f, t) {
       const events = [];
       const dt = lastT == null ? 0 : Math.min(2000, Math.max(0, t - lastT));
-      lastT = t;
+      lastT = t; lastFrame = f;
       if (f.face) {
         if (away) { acc.awayMs += t - awayStartT; events.push({ type: 'back', awayMs: t - awayStartT }); }
         away = false; headDown = false; lastFaceT = t; lastFace = f;
-        const closed = f.blink != null && f.blink >= cfg.closed;
+        const need = f.lookDown != null && f.lookDown >= LOOKDOWN_MIN ? Math.min(0.9, cfg.closed + LOOKDOWN_EXTRA) : cfg.closed;
+        const closed = f.blink != null && f.blink >= need;
         closedMs = closed ? closedMs + dt : 0;
         const tilted = f.pitchDeg != null && Math.abs(f.pitchDeg) >= TILT_DEG;
         if (closed && closedMs >= cfg.drowsyMs * (tilted ? TILT_FACTOR : 1)) { alarm(t, 'eyes', events); closedMs = 0; }
@@ -69,7 +73,7 @@
       if (away && t != null) awayStartT = t;
       return out;
     }
-    function peek(t) { return { awayMs: acc.awayMs + (away && t != null ? t - awayStartT : 0), drowsyCount: acc.drowsyCount, away, headDown, closedMs, faceSeenMsAgo: lastFaceT == null || t == null ? null : t - lastFaceT }; }
+    function peek(t) { return { awayMs: acc.awayMs + (away && t != null ? t - awayStartT : 0), drowsyCount: acc.drowsyCount, away, headDown, closedMs, faceSeenMsAgo: lastFaceT == null || t == null ? null : t - lastFaceT, frame: lastFrame }; }
     function reset() { lastT = null; closedMs = 0; if (!away) lastFaceT = null; }
     return { update, flush, peek, reset };
   }
@@ -77,16 +81,19 @@
   // MediaPipe 결과 한 장을 판정용 숫자로 바꿉니다
   function frameFromResult(res) {
     const face = !!(res && res.faceLandmarks && res.faceLandmarks.length);
-    let blink = null; let pitchDeg = null;
+    let blink = null; let pitchDeg = null; let lookDown = null;
     const cats = res && res.faceBlendshapes && res.faceBlendshapes[0] && res.faceBlendshapes[0].categories;
     if (face && cats) {
       const l = cats.find((c) => c.categoryName === 'eyeBlinkLeft');
       const r = cats.find((c) => c.categoryName === 'eyeBlinkRight');
       if (l && r) blink = (l.score + r.score) / 2;
+      const dl = cats.find((c) => c.categoryName === 'eyeLookDownLeft');
+      const dr = cats.find((c) => c.categoryName === 'eyeLookDownRight');
+      if (dl && dr) lookDown = (dl.score + dr.score) / 2;
     }
     const m = res && res.facialTransformationMatrixes && res.facialTransformationMatrixes[0] && res.facialTransformationMatrixes[0].data;
     if (face && m && m.length >= 11) pitchDeg = (Math.atan2(m[6], m[10]) * 180) / Math.PI;
-    return { face, blink, pitchDeg };
+    return { face, blink, pitchDeg, lookDown };
   }
 
   // ---------- 모델 불러오기 ----------
