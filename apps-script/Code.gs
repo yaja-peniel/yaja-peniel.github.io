@@ -390,7 +390,8 @@ const MODE_RULES = {
   summary: '\n\n[지금 할 일]\n지금까지의 상담을 정리한다. 반드시 JSON 한 개만 출력한다. 형식: {"summary":"상담 요약 2~3문장","promises":["다음 야자에서 할 구체적 행동", "..."]}. promises는 학생과 합의한 행동만 1~3개, 각 40자 이내로 쓴다. 합의한 행동이 없으면 빈 배열로 둔다.',
   report: '\n\n[지금 할 일]\n[코멘트할 주]의 기록을 보고 4~6문장으로 코멘트한다. 잘한 점 1개, 개선할 점 1~2개(근거 숫자 포함), 다음 주에 시도할 행동 1개를 담는다. 원인을 단정하지 않는다.',
 };
-const MAX_TOKENS = { chat: 700, summary: 400, report: 600 };
+// 모델이 답하기 전에 하는 생각(thinking)도 이 상한에 포함되므로 넉넉하게 둡니다. 실제 답 길이는 MENTOR_RULES가 정해요.
+const MAX_TOKENS = { chat: 4000, summary: 2000, report: 3000 };
 
 function mentor_(b, me) {
   const P = PropertiesService.getScriptProperties();
@@ -421,6 +422,7 @@ function mentor_(b, me) {
   if (status !== 200) return { ok: false, error: 'api_error' };
   const data = JSON.parse(res.getContentText());
   const text = (data.content || []).filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('\n').trim();
+  if (!text) return { ok: false, error: data.stop_reason === 'max_tokens' ? 'too_long' : 'api_error' };
   if (mode === 'summary') {
     const parsed = parseJsonIn_(text);
     return { ok: true, summary: parsed && parsed.summary ? String(parsed.summary) : text.slice(0, 300), promises: parsed && Array.isArray(parsed.promises) ? parsed.promises.slice(0, 3) : [] };
