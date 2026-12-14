@@ -2,7 +2,7 @@
   'use strict';
 
   // ===================== constants =====================
-  const APP_VERSION = '2.3.4';
+  const APP_VERSION = '2.4.0';
   const LS = 'yaja2:';
   const CFG = window.YAJA_CONFIG || {};
   const zero = () => ({ awayMs: 0, drowsyCount: 0 });
@@ -145,6 +145,7 @@
       dailyGoalMin: 240,
       prefs: { phase: 'normal', away: 'record', keepAwake: true, chime: true, camSens: 'normal', camPreview: true, camAlarm: true, camVibrate: true, camAuto: true, camAutoSet: false, camDebug: false, mentorConsent: false },
       mentorNotes: [],
+      mentorChat: [],
     };
   }
   function normalizeMeta(m) {
@@ -158,6 +159,7 @@
     if (!Array.isArray(out.subjects) || !out.subjects.length) out.subjects = f.subjects;
     if (!Array.isArray(out.distractors)) out.distractors = f.distractors;
     if (!Array.isArray(out.mentorNotes)) out.mentorNotes = [];
+    if (!Array.isArray(out.mentorChat)) out.mentorChat = [];
     out.dailyGoalMin = Number(out.dailyGoalMin) || 240;
     out.updatedAt = Number(out.updatedAt) || 0;
     return out;
@@ -655,7 +657,7 @@
         <div class="field"><label for="suName">이름</label><input id="suName" type="text" maxlength="20" value="${esc(d.suName || '')}" autocomplete="name"></div>
         <div class="two"><div class="field"><label for="suPw">비밀번호</label><input id="suPw" type="password" maxlength="64" value="${esc(d.suPw || '')}" autocomplete="new-password" placeholder="6자 이상"></div>
           <div class="field"><label for="suPw2">비밀번호 확인</label><input id="suPw2" type="password" maxlength="64" value="${esc(d.suPw2 || '')}" autocomplete="new-password"></div></div>
-        <p class="notice">공부 기록, 목표, 성적은 학교 운영팀의 구글 시트에 저장되고 선생님이 볼 수 있어요. 공부를 끝낼 때 쓰는 메모와 AI 멘토 상담 내용은 선생님 화면에 나오지 않아요.</p>
+        <p class="notice">공부 기록, 목표, 성적은 학교 운영팀의 구글 시트에 저장되고 선생님이 볼 수 있어요. 공부를 끝낼 때 쓰는 메모와 AI 멘토 상담(대화, 요약)도 같은 시트에 저장되지만 앱의 선생님 화면에는 나오지 않아요. 시트를 관리하는 운영팀은 시트 원본에서 볼 수 있어요.</p>
         <label class="check"><input type="checkbox" id="suAgree" ${d.suAgree ? 'checked' : ''}><span>위 내용을 확인했어요</span></label>
         ${loginErr ? `<p class="form-err" role="alert">${esc(loginErr)}</p>` : ''}
         <button class="btn primary block" type="submit" ${busy}>${loginBusy ? '가입하는 중…' : '가입하고 시작하기'}</button></form>`;
@@ -720,6 +722,7 @@
       if (!Array.isArray(outbox)) outbox = [];
       save();
     } else { state = null; outbox = []; admin = freshAdmin(); if (m === 'demo-admin') Object.assign(admin, makeAdminDemo()); }
+    if (state && Array.isArray(state.chat) && state.chat.length && !state.meta.mentorChat.length) { state.meta.mentorChat = state.chat.slice(-CHAT_MAX); state.chat = []; if (m === 'student') metaChanged(); else save(); }
     if (!keepRoute) history.replaceState(null, '', isAdmin() ? '#dash' : '#home');
     renderAll();
     if (state && state.running) { if (state.running.hiddenSince) onShow(); if (!state.running.endAt) requestWake(); }
@@ -1209,31 +1212,47 @@
       R.hours.filter((h) => h.focus.length).length ? `시간대별 집중도: ${R.hours.filter((h) => h.focus.length).map((h) => `${h.hour}시대 ${h.avgFocus.toFixed(1)}(${h.focus.length}번)`).join(', ')}` : '',
       sg.length ? `앱 규칙이 낸 제안: ${sg.map((x) => x.title).join(' / ')}` : ''].filter(Boolean).join('\n');
   }
+  // the mentor conversation lives in the student's own settings (synced, never sent to the teacher screen);
+  // a 'divider' entry marks where a finished consultation ended
+  const CHAT_MAX = 40; const CHAT_CHARS = 20000;
+  function chatLog() { return state.meta.mentorChat; }
+  function curSession() { const c = chatLog(); let i = c.length - 1; while (i >= 0 && c[i].role !== 'divider') i--; return c.slice(i + 1); }
+  function apiMessages() { return curSession().filter((m) => m.role === 'user' || m.role === 'assistant').slice(-16).map((m) => ({ role: m.role, content: m.content })); }
+  function chatChanged() {
+    let c = chatLog().slice(-CHAT_MAX);
+    while (c.length > 1 && JSON.stringify(c).length > CHAT_CHARS) c = c.slice(1);
+    while (c.length && c[0].role === 'divider') c = c.slice(1);
+    state.meta.mentorChat = c; metaChanged();
+  }
+  let justNote = null;
   function scrollChat() { const log = $('#chatLog'); if (log && log.lastElementChild) log.lastElementChild.scrollIntoView({ block: 'nearest' }); }
   async function sendMentor(text) {
     text = String(text || '').trim();
     if (!text || mentorBusy || mode !== 'student') return;
-    state.chat.push({ role: 'user', content: text.slice(0, 1000) });
-    mentorDraft = ''; mentorErr = ''; mentorBusy = true; save(); renderPage(); scrollChat();
+    chatLog().push({ role: 'user', content: text.slice(0, 1000), at: Date.now() });
+    mentorDraft = ''; mentorErr = ''; mentorBusy = true; justNote = null; chatChanged(); renderPage(); scrollChat();
     try {
-      const j = await api('mentor', { mode: 'chat', context: mentorContext(), messages: state.chat.slice(-16) });
-      if (state) state.chat.push({ role: 'assistant', content: String(j.text || '').trim() || '(답이 비어 있어요. 다시 물어봐 주세요.)' });
+      const j = await api('mentor', { mode: 'chat', context: mentorContext(), messages: apiMessages() });
+      const t = String(j.text || '').trim();
+      if (state && t) chatLog().push({ role: 'assistant', content: t, at: Date.now() });
+      else if (state) mentorErr = '답을 받지 못했어요. 다시 보내 주세요.';
     } catch (e) { mentorErr = errText(e); if (e.message === 'no_key') serverInfo.mentor = false; }
-    mentorBusy = false; if (!state) return; save();
+    mentorBusy = false; if (!state) return; chatChanged();
     if (route.page === 'mentor') { renderPage(); scrollChat(); }
   }
   async function finishMentor() {
-    if (mentorBusy || !state.chat.some((m) => m.role === 'user')) return;
+    if (mentorBusy || !curSession().some((m) => m.role === 'user')) return;
     mentorBusy = true; mentorErr = ''; renderPage();
     try {
-      const j = await api('mentor', { mode: 'summary', context: mentorContext(), messages: state.chat.slice(-16) });
+      const j = await api('mentor', { mode: 'summary', context: mentorContext(), messages: apiMessages() });
       const promises = (Array.isArray(j.promises) ? j.promises : []).map((t) => String(t).trim().slice(0, 80)).filter(Boolean).slice(0, 3);
-      state.meta.mentorNotes.push({ id: uid(), date: dayKey(studyNow()), summary: String(j.summary || '').trim().slice(0, 400) || '상담 요약을 받지 못했어요.', promises: promises.map((t) => ({ text: t, done: false })) });
+      const nid = uid(); justNote = nid;
+      state.meta.mentorNotes.push({ id: nid, date: dayKey(studyNow()), summary: String(j.summary || '').trim().slice(0, 400) || '상담 요약을 받지 못했어요.', promises: promises.map((t) => ({ text: t, done: false })) });
       state.meta.mentorNotes = state.meta.mentorNotes.slice(-10);
-      state.chat = []; metaChanged();
-      toast(promises.length ? '상담을 정리했어요. 약속은 홈 화면에서도 볼 수 있어요.' : '상담을 정리했어요');
+      chatLog().push({ role: 'divider', date: dayKey(studyNow()), content: '', at: Date.now() }); chatChanged();
+      toast('상담을 정리했어요. 요약은 아래 상담 기록에 있어요.');
     } catch (e) { mentorErr = errText(e); }
-    mentorBusy = false; if (state) { save(); renderAll(); }
+    mentorBusy = false; if (state) { save(); renderAll(); const nt = justNote && $('#mtNotes'); if (nt) nt.scrollIntoView({ block: 'start' }); }
   }
   async function requestReportAI(P) {
     reportAI = { key: P.a + P.mode, text: '', busy: true, err: '' }; renderPage();
@@ -1281,31 +1300,32 @@
       return `<div class="stack narrow"><section class="card" aria-labelledby="mtCon"><h2 id="mtCon" style="font-size:16px">AI 멘토를 시작하기 전에</h2>
         <p>멘토는 내 기록을 보고 답해요. 질문할 때마다 아래 내용이 학교 서버를 거쳐 AI 회사(Anthropic)의 서버로 전달돼요.</p>
         <ul class="data-list"><li>최종 목표, 주간 목표와 진행률</li><li>공부 기록: 과목, 할 일, 예상·실제 시간, 할 일 달성도, 집중도, 방해 요인</li><li>카메라가 확인한 자리 비움·졸음 횟수</li><li>성적과 목표 등급, 지난 상담 요약과 약속</li><li>멘토에게 직접 쓴 대화</li></ul>
-        <p class="muted small-text">이름, 학번, 공부 메모, 카메라 영상은 보내지 않아요. 대화 내용은 학교 서버에 저장되지 않고, 상담 요약과 약속만 내 계정에 저장돼요(선생님 화면에는 보이지 않아요). AI도 틀릴 수 있으니 중요한 결정은 선생님과 상의하세요.</p>
+        <p class="muted small-text">이름, 학번, 공부 메모, 카메라 영상은 AI에게 보내지 않아요. 대화 내용(최근 40개)과 상담 요약·약속은 내 계정(학교 구글 시트)에 저장돼서 다른 기기에서 로그인해도 이어서 볼 수 있어요. 앱의 선생님 화면에는 나오지 않지만, 시트를 관리하는 운영팀은 시트 원본에서 볼 수 있어요. 내 정보에서 대화를 지울 수 있어요. AI도 틀릴 수 있으니 중요한 결정은 선생님과 상의하세요.</p>
         <div><button class="btn primary" data-act="mentor-consent">이해했어요, 시작할게요</button></div></section></div>`;
     }
-    const chat = state.chat;
-    const past = D.meta.mentorNotes.slice(0, -1).reverse().slice(0, 5);
+    const chat = chatLog(); const cur = curSession();
+    const notes = D.meta.mentorNotes.slice().reverse();
     return `<div class="stack narrow">
       <section class="card" aria-labelledby="mtH">
-        <div class="card-head"><h2 id="mtH">AI 학습 멘토</h2>${chat.some((m) => m.role === 'user') ? `<button class="btn ghost small" data-act="mentor-finish" ${mentorBusy ? 'disabled' : ''}>상담 마무리</button>` : ''}</div>
+        <div class="card-head"><h2 id="mtH">AI 학습 멘토</h2>${cur.some((m) => m.role === 'user') ? `<button class="btn ghost small" data-act="mentor-finish" ${mentorBusy ? 'disabled' : ''}>상담 마무리</button>` : ''}</div>
         <div class="chat" id="chatLog">
           <div class="msg assistant">${esc(mentorGreeting())}</div>
-          ${chat.map((m) => `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}</div>`).join('')}
+          ${chat.map((m) => (m.role === 'divider' ? `<div class="chat-div">${esc(m.date.slice(5).replace('-', '.'))} 상담 마무리</div>` : `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}</div>`)).join('')}
           ${mentorBusy ? '<div class="msg assistant typing">생각하는 중…</div>' : ''}
         </div>
         ${mentorErr ? `<p class="form-err" role="alert">${esc(mentorErr)}</p>` : ''}
-        ${!chat.length ? `<div class="quick">${QUICK.map((q) => `<button class="chip" data-act="mentor-quick" data-v="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''}
+        ${!cur.length ? `<div class="quick">${QUICK.map((q) => `<button class="chip" data-act="mentor-quick" data-v="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''}
         <form id="chatForm" class="chat-input" autocomplete="off" novalidate>
           <label for="chatText" class="sr">멘토에게 보낼 말</label>
           <textarea id="chatText" rows="2" maxlength="1000" placeholder="공부 고민을 적어 보세요">${esc(mentorDraft)}</textarea>
           <button class="btn primary" type="submit" ${mentorBusy ? 'disabled' : ''}>보내기</button>
         </form>
-        <p class="muted small-text">상담이 끝나면 '상담 마무리'를 눌러 주세요. 요약과 약속이 저장되고, 다음 상담에서 멘토가 이어서 물어봐요.</p>
+        <p class="muted small-text">상담이 끝나면 '상담 마무리'를 눌러 주세요. 요약과 약속이 아래 상담 기록에 저장되고, 다음 상담에서 멘토가 이어서 물어봐요. 대화는 최근 40개까지 내 계정에 남아요.</p>
       </section>
       ${promisesHTML(D)}
-      ${past.length ? `<section class="card" aria-labelledby="mtPast"><details><summary><b id="mtPast">이전 상담 ${past.length}개</b></summary>
-        <ul class="sess-list" style="margin-top:8px">${past.map((n) => `<li class="sess"><div class="sess-time">${n.date.slice(5).replace('-', '.')}</div><div><div>${esc(n.summary)}</div>${(n.promises || []).length ? `<div class="sess-sub">약속: ${n.promises.map((p2) => `${esc(p2.text)}${p2.done ? ' ✓' : ''}`).join(' / ')}</div>` : ''}</div></li>`).join('')}</ul></details></section>` : ''}
+      <section class="card" id="mtNotes" aria-labelledby="mtPast"><div class="card-head"><h2 id="mtPast">상담 기록</h2><span class="muted small-text">${notes.length ? `최근 ${notes.length}개` : ''}</span></div>
+        ${notes.length ? `<ul class="sess-list">${notes.map((n) => `<li class="sess"><div class="sess-time">${n.date.slice(5).replace('-', '.')}</div><div>${n.id === justNote ? '<span class="tag">방금 정리한 상담</span>' : ''}<div>${esc(n.summary)}</div>${(n.promises || []).length ? `<div class="sess-sub">약속: ${n.promises.map((p2) => `${esc(p2.text)} ${p2.done ? '(실천함)' : '(아직)'}`).join(' / ')}</div>` : '<div class="sess-sub">정한 약속 없음</div>'}</div></li>`).join('')}</ul>`
+          : '<p class="empty">아직 마무리한 상담이 없어요. 대화를 나눈 뒤 \'상담 마무리\'를 누르면 요약과 약속이 여기에 쌓여요.</p>'}</section>
     </div>`;
   }
 
@@ -1388,8 +1408,8 @@
         <p class="muted small-text">엑셀이나 구글 시트에서 열 수 있는 CSV 파일이에요.</p>
         <div class="btn-row"><button class="btn small" data-act="export" data-v="sessions">공부 기록 CSV</button><button class="btn small" data-act="export" data-v="goals">주간 목표 CSV</button></div></section>
       <section class="card" aria-labelledby="pvH"><h2 id="pvH" style="font-size:16px">개인정보와 기록</h2>
-        <ul class="data-list"><li>공부 기록, 목표, 성적, 설정은 학교 운영팀의 구글 시트에 저장되고 선생님이 볼 수 있어요.</li><li>공부를 끝낼 때 쓰는 메모와 AI 멘토 상담 요약은 내 계정에만 보이고, 선생님 화면에는 나오지 않아요.</li><li>카메라 영상은 저장하지도 보내지도 않아요.</li><li>멘토 대화창 내용은 이 기기에만 남고, 로그아웃하면 지워져요.</li></ul>
-        ${mode === 'student' ? '<div><button class="btn small danger" data-act="chat-clear">이 기기의 멘토 대화 지우기</button></div>' : ''}</section>
+        <ul class="data-list"><li>공부 기록, 목표, 성적, 설정은 학교 운영팀의 구글 시트에 저장되고 선생님이 볼 수 있어요.</li><li>공부를 끝낼 때 쓰는 메모와 AI 멘토 상담(대화 최근 40개, 요약과 약속)은 내 계정에 저장돼 다른 기기에서도 보여요. 앱의 선생님 화면에는 나오지 않지만, 시트를 관리하는 운영팀은 시트 원본에서 볼 수 있어요.</li><li>카메라 영상은 저장하지도 보내지도 않아요.</li></ul>
+        ${mode === 'student' ? '<div><button class="btn small danger" data-act="chat-clear">멘토 대화 지우기 (요약은 남아요)</button></div>' : ''}</section>
       <p class="foot">야자 관리실 v${APP_VERSION}</p>
     </div>`;
   }
@@ -2216,7 +2236,7 @@
       case 'mentor-consent': state.meta.prefs.mentorConsent = true; metaChanged(); renderPage(); break;
       case 'mentor-quick': sendMentor(b.dataset.v); break;
       case 'mentor-finish': finishMentor(); break;
-      case 'chat-clear': if (armInline(b, '정말 지우기')) { state.chat = []; save(); renderPage(); toast('멘토 대화를 지웠어요'); } break;
+      case 'chat-clear': if (armInline(b, '정말 지우기')) { state.meta.mentorChat = []; metaChanged(); renderPage(); toast('멘토 대화를 지웠어요. 상담 요약은 그대로 있어요.'); } break;
       // settings
       case 'subj-add': {
         const sub = state.meta.subjects; if (sub.length >= 8) break;

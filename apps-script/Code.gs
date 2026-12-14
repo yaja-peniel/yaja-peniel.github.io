@@ -301,7 +301,7 @@ function collect_(uids, since) {
     const d = data[String(r[0])];
     if (!d) return;
     const m = parse_(r[4]);
-    if (m) { delete m.mentorNotes; d.meta = m; } // 멘토 상담 내용은 관리자에게 보내지 않음
+    if (m) { delete m.mentorNotes; delete m.mentorChat; d.meta = m; } // 멘토 상담(요약, 대화)은 관리자 화면에 보내지 않음
   });
   RECORD_KINDS.forEach(function (k) {
     const n = SHEETS[k].headers.length;
