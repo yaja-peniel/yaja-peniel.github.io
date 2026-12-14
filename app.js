@@ -2,7 +2,7 @@
   'use strict';
 
   // ===================== constants =====================
-  const APP_VERSION = '2.3.3';
+  const APP_VERSION = '2.3.4';
   const LS = 'yaja2:';
   const CFG = window.YAJA_CONFIG || {};
   const zero = () => ({ awayMs: 0, drowsyCount: 0 });
@@ -2049,6 +2049,10 @@
       <section class="card" aria-labelledby="axH"><h2 id="axH" style="font-size:16px">기록 내보내기</h2>
         <p class="muted small-text">최근 5주 동안 학생들이 남긴 공부 기록을 CSV로 내려받아요. 공부 메모는 들어가지 않아요. 베타 테스트 분석이나 발표 자료에는 익명 파일을 쓰세요.</p>
         <div class="btn-row"><button class="btn small" data-act="adm-export" data-v="named">이름 포함 CSV</button><button class="btn small" data-act="adm-export" data-v="anon">익명 CSV</button></div></section>
+      <section class="card" aria-labelledby="lkH"><h2 id="lkH" style="font-size:16px">운영 링크</h2>
+        <p class="muted small-text">앱 코드를 고치거나 서버 설정(가입 코드, AI 키)을 바꿀 때 쓰는 곳이에요. 로그인한 운영팀 계정으로만 열려요.</p>
+        <div class="btn-row"><a class="btn small" href="https://github.com/yaja-peniel/yaja-peniel.github.io" target="_blank" rel="noopener">GitHub 저장소</a><a class="btn small" href="https://script.google.com/home" target="_blank" rel="noopener">Apps Script</a></div>
+        <p class="muted small-text">Apps Script는 내 프로젝트 목록이 열려요. 거기서 이 앱의 서버 프로젝트를 고르거나, 구글 시트의 확장 프로그램 → Apps Script로 들어가도 돼요.</p></section>
       <section class="card" aria-labelledby="svH"><h2 id="svH" style="font-size:16px">서버</h2>
         <p class="muted small-text">${mode === 'demo-admin' ? '체험 모드라 서버에 연결하지 않았어요.' : `연결된 서버: ${esc(host || '없음')}${admin.at ? ` · 마지막으로 불러온 시각 ${fmtDateTime(admin.at)}` : ''}`}</p>
         <p class="muted small-text">모든 기록은 Apps Script와 연결된 구글 시트(사용자, 학생설정, 공부기록, 주간목표, 시험)에도 그대로 쌓여요. 시트의 json 열은 앱이 쓰는 값이라 고치지 마세요.</p></section>
