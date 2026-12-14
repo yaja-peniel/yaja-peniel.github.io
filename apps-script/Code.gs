@@ -403,7 +403,7 @@ function mentor_(b, me) {
   const messages = cleanMessages_(b.messages);
   if (!messages.length) return { ok: false, error: 'empty' };
   if (mode === 'summary') messages.push({ role: 'user', content: '상담을 마무리할게요. 요약과 약속을 JSON으로 정리해 주세요.' });
-  const system = MENTOR_RULES + '\n\n[학생 기록]\n' + String(b.context || '(기록 없음)').slice(0, 10000) + MODE_RULES[mode];
+  const system = MENTOR_RULES + '\n\n[학생 기록]\n' + String(b.context || '(기록 없음)').slice(0, 22000) + MODE_RULES[mode];
 
   const headers = { Authorization: 'Bearer ' + key, 'anthropic-version': '2026-10-21' };
   const workspace = P.getProperty('ANTHROPIC_WORKSPACE_ID');

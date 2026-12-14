@@ -2,7 +2,7 @@
   'use strict';
 
   // ===================== constants =====================
-  const APP_VERSION = '2.3.2';
+  const APP_VERSION = '2.3.3';
   const LS = 'yaja2:';
   const CFG = window.YAJA_CONFIG || {};
   const zero = () => ({ awayMs: 0, drowsyCount: 0 });
@@ -1164,7 +1164,37 @@
       recent.length ? `최근 7일 공부 기록:\n${recent.join('\n')}` : '최근 7일 공부 기록: 없음',
       g.length ? `성적(시험 수가 적어 참고용, 괄호는 백분위):\n${g.map((r) => `- ${r.name}: ${r.latest ? `최근 ${r.latest.examName} ${r.latest.grade}등급${r.latest.pct != null ? `(${r.latest.pct})` : ''}` : '시험 기록 없음'}${r.prev ? `, 직전 ${r.prev.examName} ${r.prev.grade}등급${r.prev.pct != null ? `(${r.prev.pct})` : ''}` : ''}${r.goal ? `, 최종 목표 ${r.goal}등급` : ''}${r.between != null ? `, 두 시험 사이 이 과목 순공 ${fmtHM(r.between)}` : ''}`).join('\n')}` : '성적 기록: 없음',
       n ? `지난 상담(${n.date}) 요약: ${n.summary}\n지난 약속: ${(n.promises || []).map((p) => `${p.text}(${p.done ? '실천함' : '아직'})`).join(' / ') || '없음'}` : '지난 상담: 없음',
-    ].filter(Boolean).join('\n').slice(0, 8000);
+      historyContext(D, w0, look),
+    ].filter(Boolean).join('\n').slice(0, 20000);
+  }
+  // older records for the mentor: weeks 2-8 back in detail, then one summary per month up to a year back
+  function historyContext(D, w0, look) {
+    const gl = (g) => `[${goalName(D, g)}] ${g.title} ${g.progress}%${g.progress >= 100 ? '(달성)' : ''}`;
+    const out = [];
+    const weeks = [];
+    for (let i = 2; i <= 8; i++) {
+      const ws = addDays(w0, -7 * i); const a = dayKey(ws); const b = dayKey(addDays(ws, 6));
+      const R = rangeStats(D.sessions, a, b, look); const gs = weekGoals(D, a);
+      if (!R.sessions.length && !gs.length) continue;
+      weeks.push(`- ${a} 주: 순공 ${fmtHM(R.total)}(${R.studyDays}일), 주간 목표 ${gs.filter((g) => g.progress >= 100).length}/${gs.length} 달성, 평균 집중도 ${R.avgFocus == null ? '-' : R.avgFocus.toFixed(1)}${gs.length ? `\n  목표: ${gs.map(gl).join(' / ')}` : ''}`);
+    }
+    if (weeks.length) out.push(`2~8주 전 주간 기록:\n${weeks.join('\n')}`);
+    const months = [];
+    const limit = dayKey(addDays(w0, -7 * 8)); // before this date only monthly summaries
+    const yearAgo = addDays(w0, -365);
+    let m = new Date(addDays(w0, -7 * 8).getFullYear(), addDays(w0, -7 * 8).getMonth(), 1);
+    while (m >= new Date(yearAgo.getFullYear(), yearAgo.getMonth(), 1)) {
+      const a = dayKey(m); const e = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+      const b = dayKey(e) < limit ? dayKey(e) : dayKey(addDays(parseDay(limit), -1));
+      const R = rangeStats(D.sessions, a, b, look);
+      const gs = D.goals.filter((g) => g.week >= a && g.week <= b).sort((x, y) => (x.week < y.week ? -1 : 1));
+      if (R.sessions.length || gs.length) {
+        months.push(`- ${monthLabel(m)}${b !== dayKey(e) ? `(${b.slice(5)}까지)` : ''}: 순공 ${fmtHM(R.total)}(${R.studyDays}일), 주간 목표 ${gs.filter((g) => g.progress >= 100).length}/${gs.length} 달성, 평균 집중도 ${R.avgFocus == null ? '-' : R.avgFocus.toFixed(1)}, 과목별 ${R.subjects.slice(0, 5).map((x) => `${x.name} ${fmtHM(x.ms)}`).join(', ') || '-'}${gs.length ? `\n  목표: ${gs.slice(0, 16).map(gl).join(' / ')}${gs.length > 16 ? ` 외 ${gs.length - 16}개` : ''}` : ''}`);
+      }
+      m = new Date(m.getFullYear(), m.getMonth() - 1, 1);
+    }
+    if (months.length) out.push(`그 이전 월별 기록(최근 1년):\n${months.join('\n')}`);
+    return out.length ? out.join('\n') : '그 이전 기록: 없음';
   }
   function periodContext(P) {
     const D = state; const R = rangeStats(D.sessions, P.a, P.b, lookFor(D));
