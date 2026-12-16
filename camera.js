@@ -18,13 +18,15 @@
     normal: { closed: 0.5, drowsyMs: 3000, gap: 0.3 },
     sensitive: { closed: 0.4, drowsyMs: 2000, gap: 0.25 },
   };
-  // 기준 재기: 카메라를 켜거나 휴식 뒤 다시 시작할 때, 화면을 보는 평소 모습을 잠깐 재서
-  // 사람마다 다른 눈 모양·안경과 태블릿을 세운 각도를 기준값으로 삼아요
-  const CALIB_MS = 3000;           // 얼굴이 보인 뒤 3초 동안 잼
-  const CALIB_MIN_N = 10;          // 화면을 보는 장면이 10장 이상 모여야 기준으로 씀
-  const CALIB_MAX_MS = 20000;      // 20초 안에 못 모으면 기본값(모두 같은 기준)으로 판정
-  const CALIB_BLINK_MAX = 0.5;     // 재는 동안 졸고 있었어도 기준이 너무 높아지지 않게 상한
-  const CLOSED_MAX = 0.85;         // 감김 기준은 이보다 높아지지 않음
+  // 기준 재기: 카메라를 켜거나 휴식 뒤 다시 시작할 때, 평소처럼 공부하는(책을 보는) 모습을 잠깐 재서
+  // 그 사람의 눈 모양·안경, 책 보는 눈과 고개 각도, 패드를 세운 각도를 기준값으로 삼아요.
+  // 그 기준보다 눈이 더 감기거나 고개를 더 숙일 때만 졸음으로 봐요.
+  const CALIB_MS = 12000;          // 얼굴이 보인 뒤 12초 동안 잼
+  const CALIB_MIN_N = 30;          // 얼굴이 보인 장면이 30장(약 6초) 이상 모여야 기준으로 씀
+  const CALIB_MAX_MS = 30000;      // 30초 안에 못 모으면 기본값(모두 같은 기준)으로 판정
+  const CALIB_BLINK_MAX = 0.6;     // 재는 동안 졸고 있었어도 기준이 너무 높아지지 않게 상한
+  const CLOSED_MAX = 0.9;          // 감김 기준은 이보다 높아지지 않음
+  const LOOKDOWN_MORE = 0.2;       // 기준을 잰 뒤에는, 평소보다 이만큼 더 아래를 볼 때만 아래 보기 보정
   const AWAY_GRACE_MS = 5000;      // 얼굴이 5초 넘게 안 보이면 자리 비움
   const TILT_DEG = 25;             // 고개를 25도 넘게 숙이면 필기 중일 수 있음
   const TILT_FACTOR = 3;           // 그때는 눈 감김을 3배 더 오래 지켜본 뒤 판정
@@ -43,16 +45,17 @@
     let closedMs = 0; let lastAlarmT = -Infinity;
     let acc = { awayMs: 0, drowsyCount: 0 };
     let lastFrame = null;
-    const calib = { start: null, blinks: [], pitches: [], done: false, base: { blink: null, pitch: 0 } };
+    const calib = { start: null, blinks: [], pitches: [], looks: [], done: false, base: { blink: null, pitch: 0, look: null } };
     const median = (a) => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
     function measure(f, t) {
       if (calib.start == null) calib.start = t;
-      const lookingAtScreen = f.lookDown == null || f.lookDown < LOOKDOWN_MIN;
-      if (lookingAtScreen && f.blink != null) calib.blinks.push(f.blink);
-      if (lookingAtScreen && f.pitchDeg != null) calib.pitches.push(f.pitchDeg);
+      if (f.blink != null) calib.blinks.push(f.blink);
+      if (f.pitchDeg != null) calib.pitches.push(f.pitchDeg);
+      if (f.lookDown != null) calib.looks.push(f.lookDown);
       const el = t - calib.start;
       if (el >= CALIB_MS && calib.blinks.length >= CALIB_MIN_N) {
-        calib.base = { blink: Math.min(CALIB_BLINK_MAX, median(calib.blinks)), pitch: calib.pitches.length >= CALIB_MIN_N ? median(calib.pitches) : 0 };
+        calib.base = { blink: Math.min(CALIB_BLINK_MAX, median(calib.blinks)), pitch: calib.pitches.length >= CALIB_MIN_N ? median(calib.pitches) : 0,
+          look: calib.looks.length >= CALIB_MIN_N ? median(calib.looks) : null };
         calib.done = true;
       } else if (el >= CALIB_MAX_MS) { calib.done = true; } // 기본값 그대로
     }
@@ -72,7 +75,9 @@
         away = false; headDown = false; lastFaceT = t; lastFace = f;
         if (!calib.done) { measure(f, t); closedMs = 0; return events; } // 기준을 재는 동안은 졸음 판정을 쉼
         const base = closedNeed();
-        const need = f.lookDown != null && f.lookDown >= LOOKDOWN_MIN ? Math.min(0.9, base + LOOKDOWN_EXTRA) : base;
+        // 아래 보기 보정: 기준이 없으면 시선이 아래면 적용, 기준이 있으면 책 보는 평소 시선보다 더 아래일 때만 적용
+        const lookNeed = calib.base.look == null ? LOOKDOWN_MIN : Math.max(LOOKDOWN_MIN, calib.base.look + LOOKDOWN_MORE);
+        const need = f.lookDown != null && f.lookDown >= lookNeed ? Math.min(0.9, base + LOOKDOWN_EXTRA) : base;
         const closed = f.blink != null && f.blink >= need;
         closedMs = closed ? closedMs + dt : 0;
         const rp = relPitch(f);
@@ -102,7 +107,7 @@
       return out;
     }
     function peek(t) { return { awayMs: acc.awayMs + (away && t != null ? t - awayStartT : 0), drowsyCount: acc.drowsyCount, away, headDown, closedMs, faceSeenMsAgo: lastFaceT == null || t == null ? null : t - lastFaceT, frame: lastFrame,
-      calibrating: !calib.done, base: { blink: calib.base.blink, pitch: calib.base.pitch, need: closedNeed() }, relPitch: lastFrame && lastFrame.face ? relPitch(lastFrame) : null }; }
+      calibrating: !calib.done, base: { blink: calib.base.blink, pitch: calib.base.pitch, look: calib.base.look, need: closedNeed() }, relPitch: lastFrame && lastFrame.face ? relPitch(lastFrame) : null }; }
     function reset() { lastT = null; closedMs = 0; if (!away) lastFaceT = null; }
     return { update, flush, peek, reset };
   }

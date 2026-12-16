@@ -2,7 +2,7 @@
   'use strict';
 
   // ===================== constants =====================
-  const APP_VERSION = '2.4.1';
+  const APP_VERSION = '2.4.2';
   const LS = 'yaja2:';
   const CFG = window.YAJA_CONFIG || {};
   const zero = () => ({ awayMs: 0, drowsyCount: 0 });
@@ -1747,7 +1747,7 @@
     else if (st === 'loading') text = '얼굴 인식 모델을 불러오는 중이에요. 처음 한 번은 조금 걸려요.';
     else if (st === 'on') {
       if (Cam.isPaused()) text = '휴식 중이라 카메라 판정을 쉬고 있어요';
-      else { text = ({ calib: '평소 모습을 재는 중이에요. 3초만 화면을 바라봐 주세요', face: '얼굴 확인 중', closed: '눈이 감겨 있어요', noface: '얼굴이 잘 안 보여요', away: '자리 비움으로 기록 중', headdown: '엎드린 것 같아요' })[camStatus] || '얼굴 확인 중'; warn = ['away', 'headdown', 'closed'].includes(camStatus); }
+      else { text = ({ calib: '평소처럼 공부하세요. 공부하는 자세를 익히는 중이에요 (약 10초)', face: '얼굴 확인 중', closed: '눈이 감겨 있어요', noface: '얼굴이 잘 안 보여요', away: '자리 비움으로 기록 중', headdown: '엎드린 것 같아요' })[camStatus] || '얼굴 확인 중'; warn = ['away', 'headdown', 'closed'].includes(camStatus); }
       const tot = camTotals();
       if (tot.awayMs >= 60000 || tot.drowsyCount) text += ` · 자리 비움 ${fmtHM(tot.awayMs)} · 졸음 ${tot.drowsyCount}회`;
     } else text = Cam.supported() ? '켜면 졸음과 자리 비움을 알려 줘요. 영상은 저장하지 않아요.' : '';
@@ -1757,7 +1757,7 @@
     if (pk) {
       const n2 = (v) => (v == null ? '–' : v.toFixed(2));
       dbg.textContent = fr ? `얼굴 인식 ${fr.face ? '○' : '×'}${!fr.face && pk.faceSeenMsAgo != null ? ` (${Math.round(pk.faceSeenMsAgo / 1000)}초째)` : ''} · 눈 감김 ${n2(fr.blink)} · 아래 보기 ${n2(fr.lookDown)} · 고개 ${pk.relPitch == null ? '–' : Math.round(pk.relPitch) + '°'}${pk.headDown ? ' · 엎드림 의심' : ''}` : '얼굴 인식 준비 중';
-      dbg.textContent += pk.calibrating ? ' · 기준 재는 중' : ` · 기준: 눈 감김 ${n2(pk.base.blink)}(감김 판정 ${n2(pk.base.need)}부터) · 고개 ${Math.round(pk.base.pitch)}°`;
+      dbg.textContent += pk.calibrating ? ' · 기준 재는 중' : ` · 기준: 눈 감김 ${n2(pk.base.blink)}(감김 판정 ${n2(pk.base.need)}부터) · 아래 보기 ${n2(pk.base.look)} · 고개 ${Math.round(pk.base.pitch)}°`;
     }
     $('#camBadge').textContent = st !== 'on' ? '' : Cam.isPaused() ? '쉬는 중' : camStatus === 'away' || camStatus === 'headdown' ? '자리 비움' : camStatus === 'closed' ? '눈 감김' : camStatus === 'calib' ? '기준 재는 중' : camStatus === 'noface' ? '확인 중' : '● 인식';
   }
