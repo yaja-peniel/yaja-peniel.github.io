@@ -12,11 +12,19 @@
   const FRAME_MS = 200; // 1초에 5번만 분석해서 배터리를 아낍니다
 
   // 민감도: 눈 감김 점수(0~1) 기준과, 눈을 감고 있어야 하는 시간
+  // gap: 평소 눈 감김 점수(기준값)보다 이만큼 더 높아야 '감김'으로 봄
   const SENS = {
-    relaxed: { closed: 0.6, drowsyMs: 4000 },
-    normal: { closed: 0.5, drowsyMs: 3000 },
-    sensitive: { closed: 0.4, drowsyMs: 2000 },
+    relaxed: { closed: 0.6, drowsyMs: 4000, gap: 0.35 },
+    normal: { closed: 0.5, drowsyMs: 3000, gap: 0.3 },
+    sensitive: { closed: 0.4, drowsyMs: 2000, gap: 0.25 },
   };
+  // 기준 재기: 카메라를 켜거나 휴식 뒤 다시 시작할 때, 화면을 보는 평소 모습을 잠깐 재서
+  // 사람마다 다른 눈 모양·안경과 태블릿을 세운 각도를 기준값으로 삼아요
+  const CALIB_MS = 3000;           // 얼굴이 보인 뒤 3초 동안 잼
+  const CALIB_MIN_N = 10;          // 화면을 보는 장면이 10장 이상 모여야 기준으로 씀
+  const CALIB_MAX_MS = 20000;      // 20초 안에 못 모으면 기본값(모두 같은 기준)으로 판정
+  const CALIB_BLINK_MAX = 0.5;     // 재는 동안 졸고 있었어도 기준이 너무 높아지지 않게 상한
+  const CLOSED_MAX = 0.85;         // 감김 기준은 이보다 높아지지 않음
   const AWAY_GRACE_MS = 5000;      // 얼굴이 5초 넘게 안 보이면 자리 비움
   const TILT_DEG = 25;             // 고개를 25도 넘게 숙이면 필기 중일 수 있음
   const TILT_FACTOR = 3;           // 그때는 눈 감김을 3배 더 오래 지켜본 뒤 판정
@@ -35,6 +43,21 @@
     let closedMs = 0; let lastAlarmT = -Infinity;
     let acc = { awayMs: 0, drowsyCount: 0 };
     let lastFrame = null;
+    const calib = { start: null, blinks: [], pitches: [], done: false, base: { blink: null, pitch: 0 } };
+    const median = (a) => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
+    function measure(f, t) {
+      if (calib.start == null) calib.start = t;
+      const lookingAtScreen = f.lookDown == null || f.lookDown < LOOKDOWN_MIN;
+      if (lookingAtScreen && f.blink != null) calib.blinks.push(f.blink);
+      if (lookingAtScreen && f.pitchDeg != null) calib.pitches.push(f.pitchDeg);
+      const el = t - calib.start;
+      if (el >= CALIB_MS && calib.blinks.length >= CALIB_MIN_N) {
+        calib.base = { blink: Math.min(CALIB_BLINK_MAX, median(calib.blinks)), pitch: calib.pitches.length >= CALIB_MIN_N ? median(calib.pitches) : 0 };
+        calib.done = true;
+      } else if (el >= CALIB_MAX_MS) { calib.done = true; } // 기본값 그대로
+    }
+    const closedNeed = () => (calib.base.blink == null ? cfg.closed : Math.min(CLOSED_MAX, Math.max(cfg.closed, calib.base.blink + cfg.gap)));
+    const relPitch = (f) => (f.pitchDeg == null ? null : f.pitchDeg - calib.base.pitch);
 
     function alarm(t, reason, events) {
       if (t - lastAlarmT < ALARM_COOLDOWN_MS) return;
@@ -47,10 +70,13 @@
       if (f.face) {
         if (away) { acc.awayMs += t - awayStartT; events.push({ type: 'back', awayMs: t - awayStartT }); }
         away = false; headDown = false; lastFaceT = t; lastFace = f;
-        const need = f.lookDown != null && f.lookDown >= LOOKDOWN_MIN ? Math.min(0.9, cfg.closed + LOOKDOWN_EXTRA) : cfg.closed;
+        if (!calib.done) { measure(f, t); closedMs = 0; return events; } // 기준을 재는 동안은 졸음 판정을 쉼
+        const base = closedNeed();
+        const need = f.lookDown != null && f.lookDown >= LOOKDOWN_MIN ? Math.min(0.9, base + LOOKDOWN_EXTRA) : base;
         const closed = f.blink != null && f.blink >= need;
         closedMs = closed ? closedMs + dt : 0;
-        const tilted = f.pitchDeg != null && Math.abs(f.pitchDeg) >= TILT_DEG;
+        const rp = relPitch(f);
+        const tilted = rp != null && Math.abs(rp) >= TILT_DEG;
         if (closed && closedMs >= cfg.drowsyMs * (tilted ? TILT_FACTOR : 1)) { alarm(t, 'eyes', events); closedMs = 0; }
       } else {
         closedMs = 0;
@@ -58,7 +84,9 @@
         const gone = t - lastFaceT;
         if (!away && gone >= AWAY_GRACE_MS) {
           away = true; awayStartT = lastFaceT;
-          const sleepy = lastFace && ((lastFace.pitchDeg != null && Math.abs(lastFace.pitchDeg) >= TILT_DEG) || (lastFace.blink != null && lastFace.blink >= HEADDOWN_BLINK));
+          const lp = lastFace ? relPitch(lastFace) : null;
+          const blinkNeed = calib.base.blink == null ? HEADDOWN_BLINK : Math.max(HEADDOWN_BLINK, calib.base.blink + 0.15);
+          const sleepy = lastFace && ((lp != null && Math.abs(lp) >= TILT_DEG) || (lastFace.blink != null && lastFace.blink >= blinkNeed));
           headDown = !!sleepy;
           events.push({ type: 'away', headDown });
         }
@@ -73,7 +101,8 @@
       if (away && t != null) awayStartT = t;
       return out;
     }
-    function peek(t) { return { awayMs: acc.awayMs + (away && t != null ? t - awayStartT : 0), drowsyCount: acc.drowsyCount, away, headDown, closedMs, faceSeenMsAgo: lastFaceT == null || t == null ? null : t - lastFaceT, frame: lastFrame }; }
+    function peek(t) { return { awayMs: acc.awayMs + (away && t != null ? t - awayStartT : 0), drowsyCount: acc.drowsyCount, away, headDown, closedMs, faceSeenMsAgo: lastFaceT == null || t == null ? null : t - lastFaceT, frame: lastFrame,
+      calibrating: !calib.done, base: { blink: calib.base.blink, pitch: calib.base.pitch, need: closedNeed() }, relPitch: lastFrame && lastFrame.face ? relPitch(lastFrame) : null }; }
     function reset() { lastT = null; closedMs = 0; if (!away) lastFaceT = null; }
     return { update, flush, peek, reset };
   }
@@ -159,7 +188,7 @@
         const events = monitor.update(frameFromResult(res), t);
         events.forEach((ev) => handlers.onEvent && handlers.onEvent(ev));
         const p = monitor.peek(t);
-        const status = p.away ? (p.headDown ? 'headdown' : 'away') : p.faceSeenMsAgo != null && p.faceSeenMsAgo > 1000 ? 'noface' : p.closedMs > 800 ? 'closed' : 'face';
+        const status = p.away ? (p.headDown ? 'headdown' : 'away') : p.calibrating && p.faceSeenMsAgo != null && p.faceSeenMsAgo <= 1000 ? 'calib' : p.faceSeenMsAgo != null && p.faceSeenMsAgo > 1000 ? 'noface' : p.closedMs > 800 ? 'closed' : 'face';
         if (status !== lastStatus) { lastStatus = status; handlers.onStatus && handlers.onStatus(status, p); }
       }, FRAME_MS);
       return true;
